@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Sushi Mini App</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  </head>
+  <body>
+    <div class="bg-shape bg-shape--one"></div>
+    <div class="bg-shape bg-shape--two"></div>
+
+    <main class="app">
+      <header class="topbar glass">
+        <div>
+          <p class="muted">Sushi Bar</p>
+          <h1>Меню суши</h1>
+        </div>
+        <button id="cartBtn" class="cart-btn" aria-label="Корзина">
+          <span>🛒</span>
+          <strong id="cartCount">0</strong>
+        </button>
+      </header>
+
+      <section class="menu-list" id="menuList"></section>
+
+      <section class="bottom-panel glass">
+        <div>
+          <p class="muted">Итого</p>
+          <p class="total" id="totalPrice">0 ₽</p>
+        </div>
+        <button id="orderBtn" class="order-btn">Оплатить</button>
+      </section>
+
+      <section id="cartSheet" class="cart-sheet" aria-hidden="true">
+        <div id="cartBackdrop" class="cart-backdrop"></div>
+        <div class="cart-content glass">
+          <div class="cart-header">
+            <h2>Корзина</h2>
+            <button id="closeCartBtn" class="icon-btn" aria-label="Закрыть">✕</button>
+          </div>
+          <div id="cartItems" class="cart-items"></div>
+          <div class="cart-footer">
+            <button id="clearCartBtn" class="ghost-btn">Очистить</button>
+            <button id="checkoutCartBtn" class="order-btn">Оплатить</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
