@@ -1,44 +1,105 @@
-# Sushi Telegram Mini App + Bot
+# Sushi Platform
 
-## Что реализовано
-- Mini App (HTML/CSS/JS) с меню, корзиной и отправкой заказа в бота.
-- Бот на Python (`aiogram`) принимает заказ из Mini App.
-- В боте есть выбор способа оплаты:
-  - Оплата картой через Telegram Payments.
-  - Оплата через Kaspi по ссылке + автоподтверждение через webhook/API.
-- После успешной оплаты пользователь получает номер заказа и время ожидания.
+Обновленная структура проекта под стек:
 
-## Запуск бота
-```bash
-python -m venv .venv
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-copy .env.example .env
-python bot.py
+- Bot: `aiogram` (`bot/`)
+- Backend API: `FastAPI` (`backend/`)
+- Admin panel: `React + Ant Design` (+ базовый `AdminJS` entrypoint) (`admin-panel/`)
+- DB: `PostgreSQL`
+- Realtime: `Redis + WebSocket`
+
+## Структура
+
+```text
+Project/
+  backend/
+    app/
+      api/
+      core/
+      db/
+      models/
+      schemas/
+      services/
+      main.py
+    requirements.txt
+  bot/
+    main.py
+    requirements.txt
+  admin-panel/
+    src/
+    adminjs-server.js
+    package.json
+  index.html
+  app.js
+  styles.css
+  .env.example
+  requirements.txt
 ```
 
-## Настройка
-1. `BOT_TOKEN` - токен бота от BotFather.
-2. `PAYMENT_PROVIDER_TOKEN` - токен платежного провайдера Telegram (для карт).
-3. `KASPI_PAYMENT_URL` - ссылка на Kaspi/платежный шлюз.
-   Поддерживает плейсхолдеры: `{order_id}`, `{amount}`, `{callback_url}`.
-4. `KASPI_WEBHOOK_SECRET` - секрет для проверки webhook запроса.
-5. `PUBLIC_BASE_URL` - публичный HTTPS URL вашего сервера (например, через VPS/ngrok).
-6. `WEBHOOK_HOST` и `WEBHOOK_PORT` - адрес локального webhook-сервера.
+## Быстрый запуск инфраструктуры
+
+1. Установи PostgreSQL и Redis локально.
+2. Создай `.env` из примера:
+
+```bash
+copy .env.example .env
+```
+
+3. Python зависимости:
+
+```bash
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+4. Запуск backend:
+
+```bash
+uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+5. Запуск bot:
+
+```bash
+python bot/main.py
+```
+
+6. Запуск admin panel:
+
+```bash
+cd admin-panel
+npm install
+npm run dev
+```
+
+## Основные API
+
+- `GET /health`
+- `POST /api/orders`
+- `GET /api/orders/{order_number}`
+- `PATCH /api/orders/{order_number}/payment`
+- `POST /api/payments/kaspi/webhook`
+- `WS /ws/orders`
 
 ## Поток оплаты
-1. Пользователь собирает корзину в Mini App и нажимает `Оплатить`.
-2. Mini App отправляет заказ в бот через `Telegram.WebApp.sendData`.
-3. Бот показывает кнопки выбора оплаты: `Карта` или `Kaspi`.
-4. Для Kaspi пользователь открывает платежную ссылку, а бот ждет webhook от провайдера.
-5. После webhook со статусом `paid/success/succeeded` бот автоматически меняет статус заказа.
-6. После успешной оплаты бот отправляет:
-   - уникальный номер заказа,
-   - подтверждение оплаты,
-   - примерное время ожидания (35-50 минут).
 
-## Важно
-- Для production храните заказы в БД, а не в памяти процесса.
-- Webhook endpoint в этом проекте: `POST /kaspi/webhook`.
-- Рекомендуемый заголовок подписи: `X-KASPI-SIGNATURE: <KASPI_WEBHOOK_SECRET>`.
+1. Mini App отправляет корзину в бота.
+2. Бот создает заказ через backend (`POST /api/orders`).
+3. Пользователь выбирает оплату: карта или Kaspi.
+4. Для карты: Telegram invoice -> бот ставит `paid` через backend.
+5. Для Kaspi: платежный шлюз вызывает backend webhook -> backend ставит `paid`.
+6. Пользователь получает номер заказа и время ожидания.
+
+## Admin panel
+
+- Реализован интерфейс заказов на `React + Ant Design`.
+- Подписка на события заказов через `Redis + WebSocket`.
+- Есть заготовка `admin-panel/adminjs-server.js` под подключение AdminJS к Node серверу.
+
+## Важно для production
+
+- Добавить миграции (`alembic`).
+- Добавить JWT/RBAC для admin и служебных API.
+- Проверять подпись webhook Kaspi через HMAC, не только по статичному секрету.
+- Вынести настройки в Docker/Kubernetes и секрет-хранилище.
