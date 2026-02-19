@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ant-design/icons": "^5.5.0",
+    "@ant-design/icons": "5.5.0",
     "adminjs": "^7.8.10",
     "antd": "^5.22.0",
     "axios": "^1.7.7",

@@ -18,7 +18,9 @@ class Settings(BaseSettings):
     payment_provider_token: str = ""
     kaspi_payment_url: str = ""
     kaspi_webhook_secret: str = ""
+    kaspi_webhook_hmac_secret: str = ""
     public_base_url: str = ""
+    support_contact: str = "@sushi_support"
 
 
 settings = Settings()

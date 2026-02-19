@@ -77,9 +77,11 @@ npm run dev
 
 - `GET /health`
 - `POST /api/orders`
+- `GET /api/orders?user_id={telegram_user_id}&limit=10`
 - `GET /api/orders/{order_number}`
 - `PATCH /api/orders/{order_number}/payment`
 - `POST /api/payments/kaspi/webhook`
+- `GET /api/metrics/summary`
 - `WS /ws/orders`
 
 ## Поток оплаты

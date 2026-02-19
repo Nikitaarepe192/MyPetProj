@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import datetime
 from random import randint
 
@@ -9,6 +10,13 @@ from backend.app.db.redis import publish_order_event
 from backend.app.models.order import Order
 from backend.app.schemas.order import OrderCreate
 
+logger = logging.getLogger(__name__)
+
+STATUS_PENDING = "pending"
+STATUS_AWAITING_PAYMENT = "awaiting_payment"
+STATUS_PAID = "paid"
+PAID_ALIASES = {"paid", "success", "succeeded"}
+
 
 def make_order_number() -> str:
     return f"SUSHI-{datetime.now().strftime('%Y%m%d')}-{randint(1000, 9999)}"
@@ -18,7 +26,7 @@ async def create_order(db: AsyncSession, payload: OrderCreate) -> Order:
     order = Order(
         order_number=make_order_number(),
         user_id=payload.user_id,
-        status="pending",
+        status=STATUS_AWAITING_PAYMENT,
         currency=payload.currency,
         total_price=payload.total_price,
         items_json=json.dumps(
@@ -28,6 +36,13 @@ async def create_order(db: AsyncSession, payload: OrderCreate) -> Order:
     db.add(order)
     await db.commit()
     await db.refresh(order)
+
+    logger.info(
+        "order_created order_number=%s user_id=%s total_price=%s",
+        order.order_number,
+        order.user_id,
+        order.total_price,
+    )
 
     await publish_order_event(
         json.dumps(
@@ -48,16 +63,53 @@ async def get_order_by_number(db: AsyncSession, order_number: str) -> Order | No
     return result.scalar_one_or_none()
 
 
+async def get_orders_by_user(
+    db: AsyncSession, user_id: int, limit: int = 10
+) -> list[Order]:
+    query = (
+        select(Order)
+        .where(Order.user_id == user_id)
+        .order_by(Order.created_at.desc())
+        .limit(limit)
+    )
+    result = await db.execute(query)
+    return list(result.scalars().all())
+
+
+def normalize_paid_status(status: str) -> str:
+    if status.lower() in PAID_ALIASES:
+        return STATUS_PAID
+    return status.lower()
+
+
 async def set_order_payment_status(
     db: AsyncSession,
     order: Order,
     payment_method: str,
     status: str,
 ) -> Order:
+    normalized_status = normalize_paid_status(status)
+
+    if order.payment_method == payment_method and order.status == normalized_status:
+        logger.info(
+            "order_payment_unchanged order_number=%s status=%s payment_method=%s",
+            order.order_number,
+            order.status,
+            order.payment_method,
+        )
+        return order
+
     order.payment_method = payment_method
-    order.status = status
+    order.status = normalized_status
     await db.commit()
     await db.refresh(order)
+
+    logger.info(
+        "order_payment_updated order_number=%s status=%s payment_method=%s",
+        order.order_number,
+        order.status,
+        order.payment_method,
+    )
 
     await publish_order_event(
         json.dumps(

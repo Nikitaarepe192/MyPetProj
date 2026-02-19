@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -21,8 +22,8 @@ class OrderCreate(BaseModel):
 class OrderResponse(BaseModel):
     order_number: str
     user_id: int
-    status: str
-    payment_method: str | None
+    status: Literal["pending", "awaiting_payment", "paid", "preparing", "delivered"]
+    payment_method: Literal["card", "kaspi"] | None
     currency: str
     total_price: int
     items: list[OrderItem]
@@ -30,6 +31,6 @@ class OrderResponse(BaseModel):
 
 
 class PaymentUpdate(BaseModel):
-    payment_method: str
-    status: str
+    payment_method: Literal["card", "kaspi"]
+    status: Literal["paid", "success", "succeeded", "awaiting_payment", "pending"]
     transaction_id: str | None = None
