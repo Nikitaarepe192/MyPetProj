@@ -1,4 +1,5 @@
 import asyncio
+import html
 import json
 import logging
 import os
@@ -34,6 +35,27 @@ PAYMENT_PROVIDER_TOKEN = os.getenv("PAYMENT_PROVIDER_TOKEN", "")
 KASPI_PAYMENT_URL = os.getenv("KASPI_PAYMENT_URL", "")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@sushi_support")
+AI_API_URL = os.getenv("AI_API_URL", "https://api.openai.com/v1/chat/completions")
+AI_API_KEY = os.getenv("AI_API_KEY", "")
+AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini")
+AI_SYSTEM_PROMPT = os.getenv(
+    "AI_SYSTEM_PROMPT",
+    (
+        "Ты ассистент службы доставки суши в Telegram. Отвечай кратко,"
+        " вежливо и по делу на русском языке. Не выдумывай статусы заказов"
+        " и цены. Если пользователю нужен текущий статус заказа, направь его"
+        " на кнопку 'Мои заказы' или команду /order <номер>."
+    ),
+)
+AI_ONLY_PRIVATE_CHAT = os.getenv("AI_ONLY_PRIVATE_CHAT", "1").strip() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+AI_MAX_INPUT_CHARS = int(os.getenv("AI_MAX_INPUT_CHARS", "500"))
+AI_COOLDOWN_SECONDS = int(os.getenv("AI_COOLDOWN_SECONDS", "10"))
+AI_MAX_REQUESTS_PER_HOUR = int(os.getenv("AI_MAX_REQUESTS_PER_HOUR", "20"))
 
 MAX_RETRIES = 3
 REQUEST_TIMEOUT = 10
@@ -50,6 +72,7 @@ dp = Dispatcher()
 user_recent_orders: dict[int, list[str]] = defaultdict(list)
 status_check_timestamps: dict[tuple[int, str], float] = {}
 active_order_monitors: set[str] = set()
+ai_request_timestamps: dict[int, list[float]] = defaultdict(list)
 
 
 class BackendAPIError(RuntimeError):
@@ -196,6 +219,51 @@ def can_check_status(user_id: int, order_number: str) -> tuple[bool, int]:
     return True, 0
 
 
+def ai_enabled() -> bool:
+    return bool(AI_API_KEY and AI_API_URL and AI_MODEL)
+
+
+def escape_for_html(text: str, limit: int = 3500) -> str:
+    return html.escape(text.strip())[:limit]
+
+
+def is_order_related_text(text: str) -> bool:
+    normalized = text.lower()
+    triggers = (
+        "заказ",
+        "оплат",
+        "статус",
+        "достав",
+        "каспи",
+        "kaspi",
+        "invoice",
+        "myorder",
+    )
+    return any(trigger in normalized for trigger in triggers)
+
+
+def can_request_ai(user_id: int) -> tuple[bool, str | None]:
+    now = time.monotonic()
+    timestamps = ai_request_timestamps[user_id]
+    hour_ago = now - 3600
+    filtered = [value for value in timestamps if value >= hour_ago]
+    ai_request_timestamps[user_id] = filtered
+
+    if filtered and now - filtered[-1] < AI_COOLDOWN_SECONDS:
+        retry_after = int(AI_COOLDOWN_SECONDS - (now - filtered[-1])) + 1
+        return False, f"Подождите {retry_after} сек. между AI-запросами."
+
+    if len(filtered) >= AI_MAX_REQUESTS_PER_HOUR:
+        return (
+            False,
+            "Лимит AI-ответов исчерпан. Попробуйте снова чуть позже.",
+        )
+
+    filtered.append(now)
+    ai_request_timestamps[user_id] = filtered
+    return True, None
+
+
 async def request_json(
     method: str,
     path: str,
@@ -258,6 +326,48 @@ async def request_json(
         await asyncio.sleep(0.4 * (2 ** (attempt - 1)))
 
     raise BackendAPIError("Не удалось обработать запрос.")
+
+
+async def request_ai_reply(user_text: str) -> str | None:
+    if not ai_enabled():
+        return None
+
+    timeout = httpx.Timeout(REQUEST_TIMEOUT)
+    headers = {
+        "Authorization": f"Bearer {AI_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": AI_MODEL,
+        "messages": [
+            {"role": "system", "content": AI_SYSTEM_PROMPT},
+            {"role": "user", "content": user_text},
+        ],
+        "temperature": 0.5,
+        "max_tokens": 250,
+    }
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(AI_API_URL, headers=headers, json=payload)
+                response.raise_for_status()
+            data = response.json()
+            content = data["choices"][0]["message"]["content"]
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+            return None
+        except (httpx.RequestError, httpx.HTTPStatusError, KeyError, IndexError) as exc:
+            logger.warning(
+                "ai_reply_error attempt=%s error=%s",
+                attempt,
+                exc.__class__.__name__,
+            )
+            if attempt == MAX_RETRIES:
+                return None
+            await asyncio.sleep(0.4 * (2 ** (attempt - 1)))
+
+    return None
 
 
 async def create_order_on_backend(payload: dict, user_id: int) -> dict:
@@ -531,6 +641,53 @@ async def successful_payment(message: Message) -> None:
         f"<b>Номер заказа:</b> {order_number}\n"
         "<b>Ожидание:</b> 35-50 минут",
         reply_markup=order_actions_keyboard(order_number),
+    )
+
+
+@dp.message(F.text)
+async def ai_fallback_answer(message: Message) -> None:
+    text = (message.text or "").strip()
+    if not text:
+        return
+
+    if text.startswith("/"):
+        await message.answer(
+            "Команда не распознана. Попробуйте /myorders или /order <номер>."
+        )
+        return
+
+    if AI_ONLY_PRIVATE_CHAT and message.chat.type != "private":
+        return
+
+    if len(text) > AI_MAX_INPUT_CHARS:
+        await message.answer(
+            f"Сообщение слишком длинное для AI. Максимум: {AI_MAX_INPUT_CHARS} символов."
+        )
+        return
+
+    if is_order_related_text(text):
+        await message.answer(
+            "По заказам и оплате используйте кнопку 'Мои заказы' или"
+            " команду /order <номер>.",
+            reply_markup=main_keyboard(),
+        )
+        return
+
+    user_id = message.from_user.id if message.from_user else 0
+    allowed, reason = can_request_ai(user_id)
+    if not allowed:
+        await message.answer(reason or "AI временно недоступен.")
+        return
+
+    ai_text = await request_ai_reply(text)
+    if ai_text:
+        await message.answer(escape_for_html(ai_text), reply_markup=main_keyboard())
+        return
+
+    await message.answer(
+        "Я помогу с заказом и оплатой. Используйте кнопку 'Мои заказы' или"
+        " команду /order <номер>.",
+        reply_markup=main_keyboard(),
     )
 
 
